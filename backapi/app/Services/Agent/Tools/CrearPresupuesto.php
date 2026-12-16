@@ -117,7 +117,6 @@ class CrearPresupuesto implements Tool
             : null;
 
         $items = [];
-        $stockWarnings = [];
 
         foreach ($args['items'] as $raw) {
             /** @var Product $product */
@@ -136,12 +135,6 @@ class CrearPresupuesto implements Tool
                 'unit_price'           => $breakdown['unit_price'],
                 'total_price'          => $this->pricing->round2($quantity * $breakdown['unit_price']),
             ];
-
-            // D2: advertir si supera stock, sin bloquear.
-            if ($quantity > (int) $product->stock) {
-                $stockWarnings[] = "{$product->name}: se piden {$quantity} y hay "
-                    . (int) $product->stock . ' en stock.';
-            }
         }
 
         $totals = $this->pricing->totals($items, $taxRate);
@@ -177,7 +170,6 @@ class CrearPresupuesto implements Tool
                 'total_price'  => (float) $i->total_price,
             ])->values()->all(),
             'items_count'    => $quote->items->count(),
-            'stock_warnings' => $stockWarnings,
             'subtotal'       => $totals['subtotal'],
             'tax_rate'       => (float) $quote->tax_rate,
             'tax_amount'     => (float) $quote->tax_amount,

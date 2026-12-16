@@ -27,8 +27,7 @@ Laravel 12                                                       AgentController
         └─ ToolRegistry (whitelist estricta + validación Laravel + auditoría) │
              ├─ buscar_cliente      ─► Client (misma lógica que ClientController)
              ├─ buscar_producto     ─► Product (+ filtros de visibilidad)
-             ├─ buscar_productos    ─► búsqueda en lote para listados informales
-             ├─ analizar_pedido     ─► resuelve cliente+ítems+precios en 1 llamada (no crea nada)
+             ├─ analizar_pedido     ─► resuelve cliente+productos+cantidades en 1 llamada (sin precios/stock)
              ├─ consultar_precio    ─► PricingService
              ├─ consultar_stock     ─► Product.stock (informativo)
              ├─ calcular_venta      ─► PricingService
@@ -220,19 +219,22 @@ El flujo más usado: el vendedor pega el listado informal de un pedido en el cha
    llamar **`analizar_pedido`** con todo el pedido y el cliente mencionado. Esa tool,
    en una sola llamada, busca cada descripción en el catálogo y el cliente, clasifica
    cada ítem/cliente como `unico | varios | sin_resultados | sin_datos` y devuelve
-   candidatos.
+   candidatos (sólo id, nombre y código) y `faltantes`. No devuelve precios, totales
+   ni stock: en esta etapa el foco es reconocer **cantidades, productos y cliente**.
 2. Si falta el cliente, hay productos ambiguos (`varios`) o no encontrados
    (`sin_resultados`), devuelve `listo_para_crear=false` + `faltantes` y el agente
-   pregunta al vendedor (qué cliente es, cuál de los productos, otra descripción o
-   código). Nunca elige un producto al azar.
+   **pregunta al vendedor** (para qué cliente es, cuál de los productos, otra
+   descripción o código). Nunca elige un producto al azar ni supone.
 3. Cuando todo está resuelto, `analizar_pedido` devuelve `listo_para_crear=true` y
-   `propuesta` con `customer_id`, `product_id`, precios unitarios, subtotal, IVA y
-   total calculados por `PricingService`; el agente muestra el resumen y pide
-   **confirmación explícita del cliente y del listado**.
+   `propuesta` con `customer_id`, `product_id`, nombre y cantidad; el agente muestra
+   el cliente y la lista de productos con cantidades (sin precios ni stock) y pide
+   **confirmación explícita del vendedor**.
 4. Recién con la confirmación del vendedor, el agente vuelve a llamar
-   `analizar_pedido` (IDs/precios frescos) y llama **`crear_presupuesto`**, que crea
+   `analizar_pedido` (IDs frescos) y llama **`crear_presupuesto`**, que crea
    un registro real en `quotes` + `quote_items` a través de `QuoteService` (mismo
-   camino que el formulario manual):
+   camino que el formulario manual). Los precios y totales se calculan en el
+   servidor (`PricingService`) en este paso y se devuelven recién en el resultado
+   de `crear_presupuesto`.
    - `estado = pendiente`, `valid_until = hoy + 15 días`, `seller_id` = usuario
      autenticado, `tax_rate` default 0 (o el indicado, normalizado si viene fracción),
      `payment_method` default `efectivo`.
@@ -241,7 +243,9 @@ El flujo más usado: el vendedor pega el listado informal de un pedido en el cha
      servidor**; cualquier importe inyectado por el LLM se ignora.
    - Cliente inactivo, cantidades inválidas o productos inexistentes → error amigable
      y no se persiste nada.
-   - **No crea facturas ni modifica stock.** El presupuesto queda visible/editable en
+   - **No crea facturas ni modifica stock y en esta etapa no devuelve advertencias de
+     stock** (el foco del presupuesto es cantidad/productos/cliente; D2 sigue vigente
+     para el flujo de borradores de venta). El presupuesto queda visible/editable en
      **Presupuestos**; la tarjeta del chat (`QuoteSummaryCard`) muestra el resumen y
      el botón **"Abrir presupuesto"** (`/admin/presupuestos/{id}/editar` o
      `/vendedor/presupuestos/{id}/editar`). Desde ahí el vendedor puede editarlo,
@@ -250,10 +254,10 @@ El flujo más usado: el vendedor pega el listado informal de un pedido en el cha
      mensaje tool guarda `quote_id` para renderizar la tarjeta en el historial.
 
 También están disponibles las tools individuales `buscar_cliente`, `buscar_producto`,
-`consultar_precio`, `consultar_stock`, `calcular_venta`, `preparar_borrador`,
-`consultar_borrador` y `buscar_productos` (lote) para consultas sueltas. La búsqueda
-de productos tolera texto informal (plurales simples, artículos/preposiciones,
-cantidades incluidas) y ordena por mejores coincidencias.
+`consultar_precio`, `consultar_stock`, `calcular_venta`, `preparar_borrador` y
+`consultar_borrador` para consultas sueltas. La búsqueda de productos tolera texto
+informal (plurales simples, artículos/preposiciones, cantidades incluidas) y ordena
+por mejores coincidencias.
 
 ---
 
@@ -397,4 +401,4 @@ DELETE FROM agent_conversations WHERE updated_at < NOW() - INTERVAL 90 DAY;
 | FASE 6 — Interfaz conversacional | ✅ | `api/agent.js`, `AgentChat`, `MessageList`, `DraftSummaryCard`, montaje en `main.jsx`. |
 | FASE 7 — Seguridad y pruebas | ✅ | Policies de ownership, tests de rate limit, inyección de prompts, argumentos maliciosos, deshabilitado. |
 | FASE 8 — Documentación | ✅ | Este runbook + secciones en `README.md` + `docs/AI_AGENT_AUDIT.md`. |
-| FASE 9 — Presupuestos desde pedido informal | ✅ | `QuoteService` (extraído de `QuoteController` con regresión), tools `analizar_pedido` / `buscar_productos` / `crear_presupuesto`, `quote_id` en mensajes/auditoría/chat, `QuoteSummaryCard` y flujo conversacional con confirmación del cliente. |
+| FASE 9 — Presupuestos desde pedido informal | ✅ | `QuoteService` (extraído de `QuoteController` con regresión), tools `analizar_pedido` / `crear_presupuesto`, `quote_id` en mensajes/auditoría/chat, `QuoteSummaryCard` y flujo conversacional con confirmación del cliente (sin advertencia de stock en esta etapa). |

@@ -172,9 +172,12 @@ Puede buscar clientes y productos, consultar precios y stock, calcular ventas,
 **preparar borradores** de venta y **armar presupuestos a partir de listados informales
 de pedidos** (ej. pegar `"2 clavos 10mm…, 1 cemento de contacto…"` en el chat). En ese
 flujo el agente interpreta el listado, busca los productos y el cliente en una sola
-llamada (`analizar_pedido`), pregunta por los ítems ambiguos o faltantes, muestra el
-resumen con precios del servidor, pide confirmación del cliente y recién entonces crea
-el presupuesto (`crear_presupuesto`, vía `QuoteService`). El presupuesto queda visible
+llamada (`analizar_pedido`), pregunta al vendedor por los ítems ambiguos o faltantes
+(incluido a qué cliente corresponde), muestra el cliente y los productos con
+cantidades —sin precios ni stock en esta etapa— y pide confirmación; recién entonces
+crea el presupuesto (`crear_presupuesto`, vía `QuoteService`) con los precios y
+totales calculados por el servidor. El foco del agente es reconocer cantidad y
+productos, y preguntar al vendedor en vez de suponer. El presupuesto queda visible
 y editable en **Presupuestos** con una tarjeta en el chat; no es una factura ni toca
 stock. **Nunca** confirma ventas ni emite facturas por sí mismo: cada borrador de venta
 se revisa en una tarjeta y se confirma con el botón explícito **"Confirmar venta"**,

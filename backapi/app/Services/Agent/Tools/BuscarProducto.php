@@ -47,8 +47,8 @@ class BuscarProducto implements Tool
     {
         return 'Busca UN producto por nombre, código o descripción (acepta texto informal: '
             . 'plurales, unidades y palabras del pedido). Devuelve máximo 10 resultados con id, '
-            . 'nombre, código, stock y precios vigentes. Para un listado con varios ítems usá '
-            . 'buscar_productos en una sola llamada.';
+            . 'nombre, código, stock y precios vigentes. Para un pedido o presupuesto con varios '
+            . 'ítems usá analizar_pedido.';
     }
 
     public function parameters(): array
@@ -87,7 +87,7 @@ class BuscarProducto implements Tool
     }
 
     /**
-     * Búsqueda reutilizable (también la usa buscar_productos en lote).
+     * Búsqueda reutilizable (también la usa analizar_pedido).
      *
      * @return array<int, array{id:int,name:string,code:?string,stock:int}>
      */

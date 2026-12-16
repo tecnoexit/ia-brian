@@ -139,8 +139,11 @@ class QuoteChatTest extends TestCase
         $this->assertSame('analizar_pedido', $toolMessages[0]->tool_name);
         $this->assertTrue($toolMessages[0]->tool_result['listo_para_crear']);
         $this->assertSame($this->cementoId, $toolMessages[0]->tool_result['propuesta']['items'][0]['product_id']);
+        $this->assertSame(10, $toolMessages[0]->tool_result['propuesta']['items'][0]['cantidad']);
         $this->assertSame($this->discoId, $toolMessages[0]->tool_result['propuesta']['items'][1]['product_id']);
-        $this->assertSame(16637.5, $toolMessages[0]->tool_result['propuesta']['total']);
+        $this->assertSame(5, $toolMessages[0]->tool_result['propuesta']['items'][1]['cantidad']);
+        $this->assertArrayNotHasKey('total', $toolMessages[0]->tool_result['propuesta']);
+        $this->assertArrayNotHasKey('stock_warnings', $toolMessages[0]->tool_result);
 
         // Turno 2: el vendedor confirma → recién ahora se crea el presupuesto.
         $second = $this->postJson('/api/agent/chat', [

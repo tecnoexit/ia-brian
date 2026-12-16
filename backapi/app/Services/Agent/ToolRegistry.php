@@ -6,7 +6,6 @@ use App\Models\AgentActionLog;
 use App\Services\Agent\Tools\AnalizarPedido;
 use App\Services\Agent\Tools\BuscarCliente;
 use App\Services\Agent\Tools\BuscarProducto;
-use App\Services\Agent\Tools\BuscarProductos;
 use App\Services\Agent\Tools\CalcularVenta;
 use App\Services\Agent\Tools\ConsultarBorrador;
 use App\Services\Agent\Tools\ConsultarPrecio;
@@ -54,7 +53,6 @@ class ToolRegistry
         return new self(
             app(BuscarCliente::class),
             app(BuscarProducto::class),
-            app(BuscarProductos::class),
             app(AnalizarPedido::class),
             app(ConsultarPrecio::class),
             app(ConsultarStock::class),

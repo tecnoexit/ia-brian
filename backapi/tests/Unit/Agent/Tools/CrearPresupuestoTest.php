@@ -148,6 +148,7 @@ class CrearPresupuestoTest extends TestCase
         // 1331 * 21% = 279.51
         $this->assertSame(279.51, (float) $quote->tax_amount);
         $this->assertSame(1610.51, (float) $quote->total);
+        $this->assertArrayNotHasKey('stock_warnings', $result);
     }
 
     public function test_defaults_sin_tax_rate_efectivo_y_15_dias(): void
@@ -188,7 +189,7 @@ class CrearPresupuestoTest extends TestCase
         $this->assertSame('Bolsa de cemento', $quote->items->first()->product_name);
     }
 
-    public function test_advierte_stock_insuficiente_sin_bloquear(): void
+    public function test_no_advierte_ni_bloquea_por_stock(): void
     {
         $result = $this->registry->execute('crear_presupuesto', json_encode([
             'customer_id' => $this->regularId,
@@ -196,8 +197,11 @@ class CrearPresupuestoTest extends TestCase
         ]), $this->context);
 
         $this->assertTrue($result['ok']);
-        $this->assertCount(1, $result['stock_warnings']);
+        $this->assertArrayNotHasKey('stock_warnings', $result);
         $this->assertSame(1, Quote::count());
+        $quote = Quote::findOrFail($result['quote_id']);
+        // 50 × 665.50 = 33275.00
+        $this->assertSame(33275.0, (float) $quote->total);
     }
 
     public function test_rechaza_cliente_inactivo(): void
