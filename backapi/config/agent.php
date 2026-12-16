@@ -38,7 +38,7 @@ return [
     | draft_ttl_hours: validez de los borradores antes de expirar.
     */
 
-    'max_tool_rounds'  => (int) env('AGENT_MAX_TOOL_ROUNDS', 5),
+    'max_tool_rounds'  => (int) env('AGENT_MAX_TOOL_ROUNDS', 8),
     'roles'            => array_values(array_filter(array_map(
         'trim',
         explode(',', (string) env('AGENT_ROLES', 'admin,vendedor'))

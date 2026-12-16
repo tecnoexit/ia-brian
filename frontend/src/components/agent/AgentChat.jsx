@@ -96,8 +96,9 @@ export default function AgentChat() {
           mapped.push({ id: `m${m.id}`, role: 'user', content: m.content })
         } else if (m.role === 'assistant') {
           if (m.content) mapped.push({ id: `m${m.id}`, role: 'assistant', content: m.content })
-        } else if (m.role === 'tool' && m.draft_id) {
-          mapped.push({ id: `d${m.id}`, role: 'draft', draft_id: m.draft_id })
+        } else if (m.role === 'tool') {
+          if (m.draft_id) mapped.push({ id: `d${m.id}`, role: 'draft', draft_id: m.draft_id })
+          if (m.quote_id) mapped.push({ id: `q${m.id}`, role: 'quote', quote_id: m.quote_id })
         }
       }
       setMessages(mapped)
@@ -125,6 +126,9 @@ export default function AgentChat() {
         const next = [...prev]
         if (data.draft_id) {
           next.push({ id: `d-${data.draft_id}-${Date.now()}`, role: 'draft', draft_id: data.draft_id })
+        }
+        if (data.quote_id) {
+          next.push({ id: `q-${data.quote_id}-${Date.now()}`, role: 'quote', quote_id: data.quote_id })
         }
         next.push({ id: `a-${Date.now()}`, role: 'assistant', content: data.reply || '' })
         return next
@@ -176,7 +180,7 @@ export default function AgentChat() {
             <div className="min-w-0">
               <h2 className="truncate text-sm font-semibold text-slate-800">Asistente de ventas</h2>
               <p className="truncate text-[11px] text-slate-500">
-                Modo asistido: prepara borradores, vos confirmás la venta
+                Arma presupuestos y borradores; la venta la confirmás vos
               </p>
             </div>
           </div>
@@ -278,7 +282,7 @@ export default function AgentChat() {
               rows={2}
               maxLength={4000}
               disabled={sending}
-              placeholder="Ej.: Prepará una venta para Juan con 10 bolsas de cemento…"
+              placeholder="Pegá un listado de pedido o pedime un presupuesto…"
               className="max-h-32 min-h-[44px] flex-1 resize-none rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-800 outline-none focus:border-green-500 focus:ring-2 focus:ring-green-100 disabled:bg-slate-50"
             />
             <button

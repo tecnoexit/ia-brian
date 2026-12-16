@@ -111,6 +111,7 @@ class AgentController extends Controller
                 'content'    => $m->content,
                 'tool_name'  => $m->tool_name,
                 'draft_id'   => $m->draft_id,
+                'quote_id'   => $m->quote_id,
                 'created_at' => $m->created_at,
             ]);
 

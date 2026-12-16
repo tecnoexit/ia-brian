@@ -3,14 +3,15 @@
 Operación, configuración y troubleshooting del agente IA integrado en la
 facturación. Complementa `docs/AI_AGENT_AUDIT.md` (diseño y decisiones).
 
-> **Regla de oro:** el agente es **modo asistido**. Puede buscar clientes y
-> productos, consultar precios/stock, calcular ventas y **preparar borradores**,
-> pero **nunca** confirma ventas, emite facturas ni modifica precios, impuestos o
-> stock. La única vía para convertir un borrador en factura es el botón
-> **"Confirmar venta"** de la interfaz → `POST /api/agent/drafts/{id}/confirm`,
-> ejecutado por un usuario autenticado con rol `admin` o `vendedor` y
-> facturando a través de `InvoiceService` (el mismo servicio que usa el formulario
-> manual de facturación).
+- **Regla de oro:** el agente es **modo asistido**. Puede buscar clientes y
+> productos, consultar precios/stock, calcular ventas, **preparar borradores** y
+> **armar presupuestos desde listados informales de pedido** (los presupuestos son
+> editables/eliminables y nunca equivalen a una factura), pero **nunca** confirma
+> ventas, emite facturas ni modifica precios, impuestos o stock. La única vía para
+> convertir un borrador en factura es el botón **"Confirmar venta"** de la interfaz →
+> `POST /api/agent/drafts/{id}/confirm`, ejecutado por un usuario autenticado con rol
+> `admin` o `vendedor` y facturando a través de `InvoiceService` (el mismo servicio que
+> usa el formulario manual de facturación).
 
 ---
 
@@ -26,11 +27,14 @@ Laravel 12                                                       AgentController
         └─ ToolRegistry (whitelist estricta + validación Laravel + auditoría) │
              ├─ buscar_cliente      ─► Client (misma lógica que ClientController)
              ├─ buscar_producto     ─► Product (+ filtros de visibilidad)
+             ├─ buscar_productos    ─► búsqueda en lote para listados informales
+             ├─ analizar_pedido     ─► resuelve cliente+ítems+precios en 1 llamada (no crea nada)
              ├─ consultar_precio    ─► PricingService
              ├─ consultar_stock     ─► Product.stock (informativo)
              ├─ calcular_venta      ─► PricingService
              ├─ preparar_borrador   ─► agent_drafts + agent_draft_items (transacción + TTL)
-             └─ consultar_borrador  ─► AgentDraftPolicy (ownership)
+             ├─ consultar_borrador  ─► AgentDraftPolicy (ownership)
+             └─ crear_presupuesto   ─► QuoteService (quotes + quote_items; presupuesto editable, NO factura)
                                                                             │
 Tarjeta "Confirmar venta" (humano) ─► POST /api/agent/drafts/{id}/confirm ──┘
   └─ InvoiceService::confirmDraft()
@@ -63,7 +67,7 @@ LLM_MODEL=local
 LLM_API_KEY=local
 LLM_TIMEOUT=120
 LLM_MAX_TOKENS=1000
-AGENT_MAX_TOOL_ROUNDS=5
+AGENT_MAX_TOOL_ROUNDS=8
 AGENT_ROLES=admin,vendedor
 AGENT_DRAFT_TTL_HOURS=24
 ```
@@ -76,7 +80,7 @@ AGENT_DRAFT_TTL_HOURS=24
 | `LLM_API_KEY` | `local` | Se envía como `Authorization: Bearer …`. Con `llama-server` local sin auth es un placeholder; no es una credencial real. |
 | `LLM_TIMEOUT` | `120` | Timeout (segundos) por request al LLM. |
 | `LLM_MAX_TOKENS` | `1000` | Máximo de tokens de salida por turno. |
-| `AGENT_MAX_TOOL_ROUNDS` | `5` | Tope de iteraciones de tool-calling por mensaje (evita bucles/cuelgues). |
+| `AGENT_MAX_TOOL_ROUNDS` | `8` | Tope de iteraciones de tool-calling por mensaje (evita bucles/cuelgues). |
 | `AGENT_ROLES` | `admin,vendedor` | Roles con acceso al asistente (los mismos que facturan). `deposito`, `cliente`, `distribuidor` → 403. |
 | `AGENT_DRAFT_TTL_HOURS` | `24` | Vigencia de un borrador. Vencido → no se puede confirmar (409). |
 
@@ -181,7 +185,7 @@ Todos requieren `Authorization: Bearer <token de Sanctum>` + rol en `AGENT_ROLES
 
 | Método | Ruta | Respuesta / notas |
 |---|---|---|
-| `POST` | `/agent/chat` | Body `{message, conversation_id?}`. Devuelve `{conversation_id, reply, used_tools, draft_id}`. Errores: 422 body inválido, 401 sin token, 403 rol, 503 deshabilitado, 502 error del LLM (con `reply` amigable). |
+| `POST` | `/agent/chat` | Body `{message, conversation_id?}`. Devuelve `{conversation_id, reply, used_tools, draft_id, quote_id}`. Errores: 422 body inválido, 401 sin token, 403 rol, 503 deshabilitado, 502 error del LLM (con `reply` amigable). |
 | `GET` | `/agent/conversations` | Lista (máx. 50) de conversaciones propias con `title` y `updated_at`. |
 | `GET` | `/agent/conversations/{id}/messages` | Historial propio: mensajes con `role`, `content`, `tool_name`, `draft_id`. Conversación ajena → 404. |
 | `GET` | `/agent/drafts/{id}` | Detalle de borrador propio (aplica expiración perezosa). Ajeno → 404. |
@@ -206,6 +210,50 @@ pending ──(confirm: precios ok)──► confirming ──► confirmed
   de nuevo.
 - Si la cantidad supera el stock, se **advierte** en `stock_warnings` y la factura
   se crea igual (decisión D2; el sistema no descuenta stock en ningún flujo).
+
+### Presupuestos desde pedidos informales (FASE 9)
+
+El flujo más usado: el vendedor pega el listado informal de un pedido en el chat
+(ej. `"Pedido para Juan Pérez:\n10 bolsas de cemento\n5 discos de corte 4.5"`).
+
+1. El orquestador pide al modelo interpretar cada línea (cantidad + descripción) y
+   llamar **`analizar_pedido`** con todo el pedido y el cliente mencionado. Esa tool,
+   en una sola llamada, busca cada descripción en el catálogo y el cliente, clasifica
+   cada ítem/cliente como `unico | varios | sin_resultados | sin_datos` y devuelve
+   candidatos.
+2. Si falta el cliente, hay productos ambiguos (`varios`) o no encontrados
+   (`sin_resultados`), devuelve `listo_para_crear=false` + `faltantes` y el agente
+   pregunta al vendedor (qué cliente es, cuál de los productos, otra descripción o
+   código). Nunca elige un producto al azar.
+3. Cuando todo está resuelto, `analizar_pedido` devuelve `listo_para_crear=true` y
+   `propuesta` con `customer_id`, `product_id`, precios unitarios, subtotal, IVA y
+   total calculados por `PricingService`; el agente muestra el resumen y pide
+   **confirmación explícita del cliente y del listado**.
+4. Recién con la confirmación del vendedor, el agente vuelve a llamar
+   `analizar_pedido` (IDs/precios frescos) y llama **`crear_presupuesto`**, que crea
+   un registro real en `quotes` + `quote_items` a través de `QuoteService` (mismo
+   camino que el formulario manual):
+   - `estado = pendiente`, `valid_until = hoy + 15 días`, `seller_id` = usuario
+     autenticado, `tax_rate` default 0 (o el indicado, normalizado si viene fracción),
+     `payment_method` default `efectivo`.
+   - Solo acepta `customer_id` + `items: [{product_id, quantity}]` (más `tax_rate`,
+     `payment_method`, `notes` opcionales): **los precios/importes los calcula el
+     servidor**; cualquier importe inyectado por el LLM se ignora.
+   - Cliente inactivo, cantidades inválidas o productos inexistentes → error amigable
+     y no se persiste nada.
+   - **No crea facturas ni modifica stock.** El presupuesto queda visible/editable en
+     **Presupuestos**; la tarjeta del chat (`QuoteSummaryCard`) muestra el resumen y
+     el botón **"Abrir presupuesto"** (`/admin/presupuestos/{id}/editar` o
+     `/vendedor/presupuestos/{id}/editar`). Desde ahí el vendedor puede editarlo,
+     eliminarlo o convertirlo en factura con el botón existente del formulario.
+   - Se audita en `agent_action_logs` (`action=crear_presupuesto`, `quote_id`) y el
+     mensaje tool guarda `quote_id` para renderizar la tarjeta en el historial.
+
+También están disponibles las tools individuales `buscar_cliente`, `buscar_producto`,
+`consultar_precio`, `consultar_stock`, `calcular_venta`, `preparar_borrador`,
+`consultar_borrador` y `buscar_productos` (lote) para consultas sueltas. La búsqueda
+de productos tolera texto informal (plurales simples, artículos/preposiciones,
+cantidades incluidas) y ordena por mejores coincidencias.
 
 ---
 
@@ -244,6 +292,9 @@ cd frontend && npm ci && npm run build        # Node 20+
 - El LLM **no tiene SQL, archivos, comandos ni acceso arbitrario**: cada tool es
   una clase registrada en `ToolRegistry::make()` con validación Laravel de
   argumentos. Un nombre fuera de la whitelist se deniega y se audita (`denied`).
+- `crear_presupuesto` sólo crea presupuestos editables (`quotes`) con precios del
+  servidor y bajo el usuario autenticado; no puede facturar ni tocar stock, y el
+  prompt exige confirmación explícita del vendedor antes de invocarla.
 - Los importes, precios, stock, `user_id`, `client_id` y `draft_id` se resuelven
   y validan siempre en el servidor; el LLM sólo aporta IDs y cantidades.
 - No se registran prompts ni datos sensibles en logs de error; los errores del
@@ -291,7 +342,7 @@ DELETE FROM agent_conversations WHERE updated_at < NOW() - INTERVAL 90 DAY;
 | `503` en `/api/agent/*` y no aparece el FAB | `AGENT_ENABLED=false` | Poner `AGENT_ENABLED=true` en `backapi/.env` y `php artisan config:clear`. |
 | `502` con "El servidor de IA devolvió una respuesta inválida o incompleta." | `llama-server` caído, puerto equivocado o respuesta no OpenAI | `systemctl is-active llama-server`, `curl http://127.0.0.1:8081/health`, verificar `LLM_BASE_URL` y que `curl …/v1/models` devuelva `local`. |
 | Respuesta tarda > 2 min / timeout | Modelo grande o 4-5 tools en CPU | Es esperable ~50–100 s por turno con `lfm3vl`. Subir `LLM_TIMEOUT`, simplificar el pedido o cambiar a un preset más liviano (`./llama-switch.sh lfm3`). |
-| "Llegué al límite de pasos para esta consulta." | Se agotó `AGENT_MAX_TOOL_ROUNDS` | Simplificar el pedido o subir `AGENT_MAX_TOOL_ROUNDS`. Si ya se creó un borrador, el mensaje indica "Guardé el borrador (nº N)…". |
+| "Llegué al límite de pasos para esta consulta." | Se agotó `AGENT_MAX_TOOL_ROUNDS` | Simplificar el pedido o subir `AGENT_MAX_TOOL_ROUNDS` (default 8). Si ya se creó un borrador o presupuesto, el mensaje indica "Guardé el borrador (nº N)…" / "Creé el presupuesto (nº N)…". |
 | El borrador guarda IVA mal (0.21 en vez de 21) | El LLM envía la tasa como fracción | Ya está normalizado: `PricingService::normalizeTaxRate()` convierte valores en (0,1) a porcentaje y deja `tax_rate_note` en la respuesta. El prompt además pide porcentaje entero. |
 | Confirmar devuelve `409 price_changed` | Cambió el precio del producto desde que se preparó el borrador | Es intencional: no se facturó. El borrador se actualizó al precio vigente; revisar la tarjeta y volver a confirmar. |
 | Confirmar devuelve `409` "ya fue facturado" / "venció" | Doble click o TTL vencido | Verificar en la tarjeta el estado (`Facturado`/`Vencido`). Si venció, pedir un borrador nuevo al asistente. |
@@ -346,3 +397,4 @@ DELETE FROM agent_conversations WHERE updated_at < NOW() - INTERVAL 90 DAY;
 | FASE 6 — Interfaz conversacional | ✅ | `api/agent.js`, `AgentChat`, `MessageList`, `DraftSummaryCard`, montaje en `main.jsx`. |
 | FASE 7 — Seguridad y pruebas | ✅ | Policies de ownership, tests de rate limit, inyección de prompts, argumentos maliciosos, deshabilitado. |
 | FASE 8 — Documentación | ✅ | Este runbook + secciones en `README.md` + `docs/AI_AGENT_AUDIT.md`. |
+| FASE 9 — Presupuestos desde pedido informal | ✅ | `QuoteService` (extraído de `QuoteController` con regresión), tools `analizar_pedido` / `buscar_productos` / `crear_presupuesto`, `quote_id` en mensajes/auditoría/chat, `QuoteSummaryCard` y flujo conversacional con confirmación del cliente. |

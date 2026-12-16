@@ -24,6 +24,7 @@ class AgentActionLog extends Model
         'status',
         'draft_id',
         'invoice_id',
+        'quote_id',
         'created_at',
     ];
 
@@ -32,6 +33,7 @@ class AgentActionLog extends Model
         'created_at' => 'datetime',
         'draft_id' => 'integer',
         'invoice_id' => 'integer',
+        'quote_id' => 'integer',
     ];
 
     public function user(): BelongsTo

@@ -1,6 +1,7 @@
 import { Fragment } from 'react'
 import { Loader2 } from 'lucide-react'
 import DraftSummaryCard from './DraftSummaryCard'
+import QuoteSummaryCard from './QuoteSummaryCard'
 
 // Formato mínimo (sin dependencias): **negrita** y `código`. El texto se
 // parte en nodos React (nunca dangerouslySetInnerHTML) → sin XSS.
@@ -22,9 +23,9 @@ function renderRich(text) {
 }
 
 const SUGGESTIONS = [
-  'Prepará una venta para Juan Pérez con 10 bolsas de cemento y 5 discos de corte',
-  'Buscá al cliente por teléfono o nombre',
-  'Consultá el precio y stock de un producto',
+  'Pedido para Juan Pérez:\n- 10 bolsas de cemento\n- 5 discos de corte',
+  'Armá un presupuesto con este listado que te paso',
+  'Buscá un cliente por teléfono o nombre',
 ]
 
 export default function MessageList({ messages, loading, sending, onSuggestion }) {
@@ -40,10 +41,11 @@ export default function MessageList({ messages, loading, sending, onSuggestion }
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4 px-4 text-center">
         <div>
-          <p className="text-sm font-medium text-slate-700">¿En qué te puedo ayudar?</p>
+          <p className="text-sm font-medium text-slate-700">¿Qué pedido querés presupuestar?</p>
           <p className="mt-1 text-xs text-slate-500">
-            Busco clientes y productos, consulto precios y stock y preparo borradores de venta.
-            La confirmación de la venta la hacés siempre vos.
+            Pegame un listado informal de pedido (cantidad y producto, tal como te lo pasaron) y te
+            ayudo a armar el presupuesto: busco los productos, te pregunto los que sean ambiguos y
+            confirmamos el cliente antes de crearlo. También preparo borradores de venta que vos confirmás.
           </p>
         </div>
         <div className="flex w-full flex-col gap-2">
@@ -52,7 +54,7 @@ export default function MessageList({ messages, loading, sending, onSuggestion }
               key={text}
               type="button"
               onClick={() => onSuggestion?.(text)}
-              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-left text-xs text-slate-600 transition hover:border-green-300 hover:bg-green-50"
+              className="whitespace-pre-line rounded-xl border border-slate-200 bg-white px-3 py-2 text-left text-xs text-slate-600 transition hover:border-green-300 hover:bg-green-50"
             >
               {text}
             </button>
@@ -67,6 +69,9 @@ export default function MessageList({ messages, loading, sending, onSuggestion }
       {messages.map((m) => {
         if (m.role === 'draft') {
           return <DraftSummaryCard key={m.id} draftId={m.draft_id} />
+        }
+        if (m.role === 'quote') {
+          return <QuoteSummaryCard key={m.id} quoteId={m.quote_id} />
         }
 
         const isUser = m.role === 'user'

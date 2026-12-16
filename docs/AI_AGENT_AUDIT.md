@@ -1,6 +1,6 @@
 # Auditoría e informe de integración — Agente IA en el sistema de facturación
 
-**Fecha:** 2026-12-16 · **Fase:** FASE 1–8 completadas · **Estado:** ✅ Implementado y verificado (ver §17)
+**Fecha:** 2026-12-16 · **Fase:** FASE 1–9 completadas · **Estado:** ✅ Implementado y verificado (ver §17–§18)
 **Método:** inspección directa del código original (lectura de archivos, greps y ejecución del sistema en local). **La auditoría (FASE 1) no modificó archivos funcionales; la implementación se hizo en FASE 2–8 con aprobación por fase.**
 
 ---
@@ -463,3 +463,34 @@ Cada fase termina con: **archivos creados/modificados, tests ejecutados, errores
 5. `AGENT_ENABLED=false`: ✅ 503 en todos los endpoints del agente y FAB no renderizado; la UI queda igual que sin la funcionalidad.
 6. Cero dependencias nuevas: ✅ sin cambios en `composer.json`/`package.json`.
 7. Suite completa en verde con SQLite: ✅ 98 tests / 387 aserciones.
+
+
+---
+
+## 18. Ampliación FASE 9 — Presupuestos desde listados informales de pedido
+
+**Motivación:** el caso de uso principal para el vendedor es pegar un listado informal de pedido (cantidad + descripción, a veces con abreviaturas/errores) y que el agente lo convierta en un **presupuesto** tras confirmar cliente y productos.
+
+### Flujo implementado
+
+1. El vendedor pega el pedido en el chat. El agente extrae cantidad + descripción por ítem y llama **una sola vez** a `analizar_pedido(items:[{descripcion,cantidad}], cliente?, tax_rate?)`.
+2. `analizar_pedido` (TOOL determinística, no crea nada) busca cada descripción en el catálogo y el cliente, clasifica cada uno como `unico | varios | sin_resultados | sin_datos`, devuelve candidatos y `faltantes`. Si falta cliente o hay ambigüedad, el agente pregunta mostrando opciones (nombre/código); nunca elige al azar.
+3. Si todo está resuelto (`listo_para_crear=true`), devuelve `propuesta` con `customer_id`, `product_id`, `precio_unitario`, `total_linea`, subtotal, IVA y total calculados con `PricingService`, y advertencias de stock (D2).
+4. El agente muestra el resumen y pide confirmación explícita del cliente/listado. Recién con la confirmación vuelve a llamar `analizar_pedido` (IDs frescos) y luego **`crear_presupuesto(customer_id, items:[{product_id, quantity}], tax_rate?, payment_method?, notes?)`**, que crea un registro real en `quotes` + `quote_items` con **`QuoteService`** (mismo camino que el formulario manual).
+5. `crear_presupuesto` valida con reglas Laravel, recalcula precios en servidor (ignora importes del LLM), rechaza cliente inactivo/cantidades inválidas, guarda `estado=pendiente`, `valid_until=+15 días`, `seller_id` = usuario autenticado, `tax_rate` default 0 (normaliza fracciones), audita `crear_presupuesto` con `quote_id`, y devuelve `quote_id`. **No crea facturas ni modifica stock.**
+6. En la UI aparece `QuoteSummaryCard` (Presupuesto #id, ítems, totales, "Abrir presupuesto" → `/admin|/vendedor/presupuestos/{id}/editar`), tanto en vivo como al reabrir el historial (`quote_id` persistido en `agent_messages`).
+
+### Archivos nuevos / modificados en FASE 9
+
+- **Services:** `app/Services/QuoteService.php` (extracción de `QuoteController::store/update` + `createForAgent`), `app/Services/Agent/Tools/AnalizarPedido.php`, `app/Services/Agent/Tools/BuscarProductos.php`, `app/Services/Agent/Tools/CrearPresupuesto.php`.
+- **Modificados:** `app/Http/Controllers/QuoteController.php` (delega en `QuoteService`), `app/Services/Agent/Tools/BuscarProducto.php` (búsqueda informal: plurales, stopwords gramaticales, fallback OR rankeado, `find()` reutilizable), `app/Services/Agent/Tools/BuscarCliente.php` (`find()` reutilizable), `app/Services/Agent/ToolRegistry.php` (tools nuevas + `quote_id` en auditoría), `app/Services/Agent/AgentOrchestrator.php` (prompt de presupuestos + `quote_id` en respuesta/mensajes; default de rondas 8), `app/Http/Controllers/AgentController.php` (expone `quote_id` en historial), `app/Models/AgentMessage.php` y `AgentActionLog.php`, `config/agent.php` (`max_tool_rounds` default 8), `.env`/`.env.example` (`AGENT_MAX_TOOL_ROUNDS=8`).
+- **Migración:** `database/migrations/2026_12_16_000005_add_quote_id_to_agent_tables.php` (columna nullable + índice `quote_id` en `agent_messages` y `agent_action_logs`).
+- **Frontend:** `frontend/src/components/agent/QuoteSummaryCard.jsx`; `MessageList.jsx` (tarjeta presupuesto + sugerencias para pegar pedido); `AgentChat.jsx` (`quote_id` en vivo/historial, textos).
+- **Tests:** `tests/Feature/Quote/QuoteStoreRegressionTest.php` (8 tests: flujo manual antes/después del refactor), `tests/Unit/Agent/Tools/AnalizarPedidoTest.php` (6), `tests/Unit/Agent/Tools/BuscarProductosTest.php` (5), `tests/Unit/Agent/Tools/CrearPresupuestoTest.php` (8), `tests/Feature/Agent/QuoteChatTest.php` (2). Suite total: **127 tests / 617 aserciones en verde**.
+
+### Prueba real con llama-server (preset `lfm3vl`, 8081)
+
+- Pedido real: `"Pedido para juan pablo rios:\n2 clavos 10mm x 5000u\n1 cemento de contacto 125cc"`.
+- Turno 1 (~2m54): el modelo llamó `analizar_pedido`, devolvió propuesta con precios del servidor + advertencia de stock y preguntó confirmación; `quote_id=null` (no creó nada).
+- Turno 2 (~2m12): tras confirmar el vendedor, el modelo llamó `analizar_pedido` + `crear_presupuesto` y respondió éxito. Se creó el **presupuesto #731** (cliente juan pablo rios, estado pendiente, vendedor = usuario autenticado, 2 × clavo 10mm a $5.200 y 1 × cemento de contacto 125cc a $2.890,14, total $13.290,14, IVA 0%, 0 facturas). `agent_action_logs` y `agent_messages.quote_id` enlazados; la tarjeta del chat navega a `/admin/presupuestos/731/editar`.
+- **Limitación observada del modelo local:** en el texto de la primera respuesta el modelo citó mal el precio unitario del cemento ($1.820,32 en vez de $2.890,14) aunque el presupuesto real quedó correcto (el servidor calcula los importes). Se agregó al prompt la instrucción de copiar textualmente los valores devueltos por las tools sin recalcularlos. El backend es la fuente de verdad.

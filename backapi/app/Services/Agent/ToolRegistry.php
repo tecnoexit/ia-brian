@@ -3,12 +3,15 @@
 namespace App\Services\Agent;
 
 use App\Models\AgentActionLog;
+use App\Services\Agent\Tools\AnalizarPedido;
 use App\Services\Agent\Tools\BuscarCliente;
 use App\Services\Agent\Tools\BuscarProducto;
+use App\Services\Agent\Tools\BuscarProductos;
 use App\Services\Agent\Tools\CalcularVenta;
 use App\Services\Agent\Tools\ConsultarBorrador;
 use App\Services\Agent\Tools\ConsultarPrecio;
 use App\Services\Agent\Tools\ConsultarStock;
+use App\Services\Agent\Tools\CrearPresupuesto;
 use App\Services\Agent\Tools\PrepararBorrador;
 use App\Services\Agent\Tools\Tool;
 use Illuminate\Support\Facades\Log;
@@ -51,11 +54,14 @@ class ToolRegistry
         return new self(
             app(BuscarCliente::class),
             app(BuscarProducto::class),
+            app(BuscarProductos::class),
+            app(AnalizarPedido::class),
             app(ConsultarPrecio::class),
             app(ConsultarStock::class),
             app(CalcularVenta::class),
             app(PrepararBorrador::class),
             app(ConsultarBorrador::class),
+            app(CrearPresupuesto::class),
         );
     }
 
@@ -165,6 +171,7 @@ class ToolRegistry
                 'status'          => $status,
                 'draft_id'        => $result['draft_id'] ?? null,
                 'invoice_id'      => $result['invoice_id'] ?? null,
+                'quote_id'        => $result['quote_id'] ?? null,
             ]);
         } catch (Throwable $e) {
             // La auditoría nunca debe tumbar la ejecución.

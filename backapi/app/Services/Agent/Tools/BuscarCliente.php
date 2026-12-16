@@ -48,26 +48,7 @@ class BuscarCliente implements Tool
 
     public function execute(array $args, ToolContext $context): array
     {
-        $search = trim($args['consulta']);
-
-        $clients = Client::query()
-            ->where('active', true)
-            ->where(function ($q) use ($search) {
-                $q->where('name', 'like', "%{$search}%")
-                  ->orWhere('email', 'like', "%{$search}%")
-                  ->orWhere('phone', 'like', "%{$search}%");
-            })
-            ->orderBy('name')
-            ->limit(5)
-            ->get(['id', 'name', 'phone', 'email', 'type']);
-
-        $results = $clients->map(fn (Client $c) => [
-            'id'       => (int) $c->id,
-            'name'     => (string) $c->name,
-            'phone'    => $c->phone,
-            'email'    => $c->email,
-            'type'     => (string) $c->type,
-        ])->values()->all();
+        $results = $this->find($args['consulta'], 5);
 
         return [
             'ok'       => true,
@@ -78,5 +59,34 @@ class BuscarCliente implements Tool
                 ? 'Hay varias coincidencias: pedile al usuario que aclare cuál antes de continuar.'
                 : null,
         ];
+    }
+
+    /**
+     * Búsqueda reutilizable de clientes activos (también la usa analizar_pedido).
+     *
+     * @return array<int, array{id:int,name:string,phone:?string,email:?string,type:string}>
+     */
+    public function find(string $consulta, int $limit = 5): array
+    {
+        $search = trim($consulta);
+
+        $clients = Client::query()
+            ->where('active', true)
+            ->where(function ($q) use ($search) {
+                $q->where('name', 'like', "%{$search}%")
+                  ->orWhere('email', 'like', "%{$search}%")
+                  ->orWhere('phone', 'like', "%{$search}%");
+            })
+            ->orderBy('name')
+            ->limit($limit)
+            ->get(['id', 'name', 'phone', 'email', 'type']);
+
+        return $clients->map(fn (Client $c) => [
+            'id'       => (int) $c->id,
+            'name'     => (string) $c->name,
+            'phone'    => $c->phone,
+            'email'    => $c->email,
+            'type'     => (string) $c->type,
+        ])->values()->all();
     }
 }

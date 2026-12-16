@@ -168,17 +168,25 @@ cd frontend && npm run dev
 
 El sistema incluye un asistente conversacional **en modo asistido** para usuarios
 `admin` y `vendedor`: botón flotante **"Asistente"** en la esquina inferior derecha.
-Puede buscar clientes y productos, consultar precios y stock, calcular ventas y
-**preparar borradores**. **Nunca** confirma ventas ni emite facturas por sí mismo:
-cada borrador se revisa en una tarjeta y se confirma con el botón explícito
-**"Confirmar venta"**, que reutiliza el mismo servicio de facturación
-(`InvoiceService`) del formulario manual.
+Puede buscar clientes y productos, consultar precios y stock, calcular ventas,
+**preparar borradores** de venta y **armar presupuestos a partir de listados informales
+de pedidos** (ej. pegar `"2 clavos 10mm…, 1 cemento de contacto…"` en el chat). En ese
+flujo el agente interpreta el listado, busca los productos y el cliente en una sola
+llamada (`analizar_pedido`), pregunta por los ítems ambiguos o faltantes, muestra el
+resumen con precios del servidor, pide confirmación del cliente y recién entonces crea
+el presupuesto (`crear_presupuesto`, vía `QuoteService`). El presupuesto queda visible
+y editable en **Presupuestos** con una tarjeta en el chat; no es una factura ni toca
+stock. **Nunca** confirma ventas ni emite facturas por sí mismo: cada borrador de venta
+se revisa en una tarjeta y se confirma con el botón explícito **"Confirmar venta"**,
+que reutiliza `InvoiceService` del formulario manual.
 
 - **Backend:** `backapi/app/Services/Agent/` (orquestador, `ToolRegistry` con
-  whitelist, tools), `Http/Controllers/AgentController.php`, `Services/InvoiceService.php`,
-  `Services/PricingService.php`, migraciones `agent_*` y `config/agent.php`.
+  whitelist, tools `analizar_pedido`, `crear_presupuesto`, etc.),
+  `Http/Controllers/AgentController.php`, `Services/InvoiceService.php`,
+  `Services/QuoteService.php`, `Services/PricingService.php`, migraciones `agent_*`
+  y `config/agent.php`.
 - **Frontend:** `frontend/src/api/agent.js`, `frontend/src/components/agent/`
-  (`AgentChat`, `MessageList`, `DraftSummaryCard`), montado en `main.jsx`.
+  (`AgentChat`, `MessageList`, `DraftSummaryCard`, `QuoteSummaryCard`), montado en `main.jsx`.
 - **Rutas:** `POST /backapi/api/agent/chat`, `GET /api/agent/conversations`,
   `GET /api/agent/conversations/{id}/messages`, `GET /api/agent/drafts/{id}`,
   `POST /api/agent/drafts/{id}/confirm` (rol `admin`/`vendedor`, `throttle:30,1`).
@@ -194,7 +202,7 @@ LLM_MODEL=local
 LLM_API_KEY=local
 LLM_TIMEOUT=120
 LLM_MAX_TOKENS=1000
-AGENT_MAX_TOOL_ROUNDS=5
+AGENT_MAX_TOOL_ROUNDS=8
 AGENT_ROLES=admin,vendedor
 AGENT_DRAFT_TTL_HOURS=24
 ```

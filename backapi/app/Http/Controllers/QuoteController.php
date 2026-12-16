@@ -2,14 +2,17 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Client;
 use App\Models\Quote;
-use App\Models\QuoteItem;
+use App\Services\QuoteService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class QuoteController extends Controller
 {
+    public function __construct(private readonly QuoteService $quotes)
+    {
+    }
+
     /**
      * Listar presupuestos. Admin ve todos, vendedor solo los suyos.
      */
@@ -84,50 +87,13 @@ class QuoteController extends Controller
             'items.*.notes'         => 'nullable|string',
         ]);
 
-        $clientType = $this->resolveClientType($request);
-        $isDeposito = $request->user()->role === 'deposito';
+        return DB::transaction(function () use ($request) {
+            $quote = $this->quotes->createFromRequest($request);
 
-        return DB::transaction(function () use ($request, $clientType, $isDeposito) {
-            $taxRate = $request->input('tax_rate', 0);
-
-            $subtotal = 0;
-            foreach ($request->items as $item) {
-                $unitPrice = $isDeposito ? 0 : $this->itemPrices($item)[2];
-                $subtotal += $item['quantity'] * $unitPrice;
-            }
-            $taxAmount = ($subtotal * $taxRate) / 100;
-            $total = $subtotal + $taxAmount;
-
-            // El vendedor: un admin puede asignar un vendedor específico.
-            $sellerId = $request->user()->id;
-            if ($request->user()->role === 'admin' && $request->filled('seller_id')) {
-                $sellerId = (int) $request->seller_id;
-            }
-
-            $quote = Quote::create([
-                'client_id'      => $request->client_id,
-                'client_name'    => $request->client_name,
-                'client_phone'   => $request->client_phone,
-                'client_email'   => $request->client_email,
-                'client_type'    => $clientType,
-                'seller_id'      => $sellerId,
-                'payment_method' => $request->input('payment_method', 'efectivo'),
-                'subtotal'       => $subtotal,
-                'tax_rate'       => $taxRate,
-                'tax_amount'     => $taxAmount,
-                'total'          => $total,
-                'estado'         => $request->input('estado', 'pendiente'),
-                'valid_until'    => $request->input('valid_until') ?: now()->addDays(15),
-                'notes'          => $request->notes,
-                'sin_precios'    => $isDeposito,
-            ]);
-
-            $this->syncItems($quote, $request->items, $isDeposito);
-
-            $quote->load(['items.product', 'seller']);
             if ($request->user()->role === 'deposito') {
                 $this->hideQuotePrices($quote);
             }
+
             return response()->json($quote, 201);
         });
     }
@@ -181,51 +147,12 @@ class QuoteController extends Controller
         ]);
 
         return DB::transaction(function () use ($request, $quote) {
-            $isDeposito = $request->user()->role === 'deposito';
-            $clientType = $request->has('client_id') || $request->has('client_name')
-                ? $this->resolveClientType($request)
-                : $quote->client_type;
+            $quote = $this->quotes->updateFromRequest($request, $quote);
 
-            // Campos simples
-            $quote->fill($request->only([
-                'client_id', 'client_name', 'client_phone', 'client_email',
-                'payment_method', 'estado', 'valid_until', 'notes',
-            ]));
-            $quote->client_type = $clientType;
-
-            // Un admin puede reasignar el vendedor del presupuesto.
-            if ($request->user()->role === 'admin' && $request->filled('seller_id')) {
-                $quote->seller_id = (int) $request->seller_id;
-            }
-
-            // Si vienen items, los reemplazamos y recalculamos totales.
-            if ($request->filled('items')) {
-                $taxRate = $request->input('tax_rate', $quote->tax_rate ?? 0);
-
-                $subtotal = 0;
-                foreach ($request->items as $item) {
-                    $unitPrice = $isDeposito ? 0 : $this->itemPrices($item)[2];
-                    $subtotal += $item['quantity'] * $unitPrice;
-                }
-                $taxAmount = ($subtotal * $taxRate) / 100;
-
-                $quote->tax_rate   = $taxRate;
-                $quote->subtotal   = $subtotal;
-                $quote->tax_amount = $taxAmount;
-                $quote->total      = $subtotal + $taxAmount;
-                $quote->sin_precios = $isDeposito;
-
-                $quote->items()->delete();
-                $quote->save();
-                $this->syncItems($quote, $request->items, $isDeposito);
-            } else {
-                $quote->save();
-            }
-
-            $quote->load(['items.product', 'seller']);
             if ($request->user()->role === 'deposito') {
                 $this->hideQuotePrices($quote);
             }
+
             return response()->json($quote);
         });
     }
@@ -252,62 +179,5 @@ class QuoteController extends Controller
         if ($quote->relationLoaded('items') && $quote->items) {
             $quote->items->makeHidden(['unit_price', 'total_price']);
         }
-    }
-
-    /**
-     * Determina el tipo de cliente (snapshot) a partir del client_id.
-     */
-    private function resolveClientType(Request $request): string
-    {
-        $clientType = 'regular';
-        if ($request->filled('client_id')) {
-            $client = Client::find($request->client_id);
-            if ($client) {
-                $clientType = $client->type ?: 'regular';
-            }
-        }
-        return $clientType;
-    }
-
-    /**
-     * Crea los items del presupuesto.
-     */
-    private function syncItems(Quote $quote, array $items, bool $zeroPrices = false): void
-    {
-        foreach ($items as $item) {
-            [$basePrice, $adjustPercent, $unitPrice] = $zeroPrices
-                ? [0.0, 0.0, 0.0]
-                : $this->itemPrices($item);
-
-            QuoteItem::create([
-                'quote_id'     => $quote->id,
-                'product_id'   => $item['product_id'] ?? null,
-                'product_name' => $item['product_name'],
-                'product_code' => $item['product_code'] ?? null,
-                'quantity'     => $item['quantity'],
-                'unit_price'   => $unitPrice,
-                'base_unit_price' => $basePrice,
-                'price_adjust_percent' => $adjustPercent,
-                'total_price'  => $item['quantity'] * $unitPrice,
-                'notes'        => $item['notes'] ?? null,
-            ]);
-        }
-    }
-
-    /**
-     * Calcula el precio final de un ítem aplicando el ajuste porcentual manual.
-     * Devuelve [base_unit_price, price_adjust_percent, unit_price].
-     */
-    private function itemPrices(array $item): array
-    {
-        $base = $item['base_unit_price'] ?? null;
-        if ($base === null || $base === '') {
-            $base = (float) ($item['unit_price'] ?? 0);
-        }
-        $base  = (float) $base;
-        $pct   = (float) ($item['price_adjust_percent'] ?? 0);
-        $unit  = round($base * (1 + $pct / 100), 2);
-
-        return [$base, $pct, $unit];
     }
 }
