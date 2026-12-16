@@ -1,0 +1,54 @@
+@import "tailwindcss";
+
+:root {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+html, body, #root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: #f1f5f9;
+  color: #0f172a;
+}
+
+@media print {
+  /* Papel A4 por defecto */
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+
+  html, body {
+    height: auto;
+    background: #fff;
+  }
+
+  /* Solo se imprime #print-area. Todo lo demás se ocupa SIN dejar espacio en
+     el flujo (display:none), a diferencia del viejo truco con visibility, que
+     dejaba huecos y generaba páginas de más. Se excluyen los ancestros de
+     #print-area (los contenedores), que se rescatan en la regla siguiente. */
+  body:has(#print-area) *:not(:has(#print-area)):not(#print-area):not(#print-area *) {
+    display: none !important;
+  }
+
+  /* Los contenedores intermedios (app, modales, cajones) se vuelven
+     transparentes al layout (display:contents): el documento fluye desde el
+     tope de la hoja y los position:fixed no se repiten en cada página. */
+  body:has(#print-area) *:has(#print-area) {
+    display: contents !important;
+  }
+
+  #print-area {
+    position: static !important;
+    width: 100% !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
