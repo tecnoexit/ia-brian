@@ -5,6 +5,8 @@ namespace App\Services\Agent\Tools;
 use App\Models\Client;
 use App\Models\Product;
 use App\Models\Quote;
+use App\Models\User;
+use App\Services\Agent\SellerDirectory;
 use App\Services\Agent\ToolContext;
 use App\Services\PricingService;
 use App\Services\QuoteService;
@@ -30,6 +32,7 @@ class CrearPresupuesto implements Tool
     public function __construct(
         private readonly PricingService $pricing,
         private readonly QuoteService $quotes,
+        private readonly SellerDirectory $sellers,
     ) {
     }
 
@@ -44,8 +47,10 @@ class CrearPresupuesto implements Tool
             . 'los productos ya resueltos. Los precios y totales los calcula el servidor: pasá sólo '
             . 'customer_id e items: [{product_id, quantity}]. Opcionales: tax_rate (PORCENTAJE, '
             . 'ej. 21; default 0), payment_method (efectivo|transferencia|cheque|credito; default '
-            . 'efectivo) y notes. Usala SOLO cuando el usuario confirmó el cliente y el listado de '
-            . 'productos. Devuelve quote_id para que pueda revisarlo en Presupuestos.';
+            . 'efectivo) y notes. Si el usuario actual es ADMIN, es obligatorio seller_id (ID del '
+            . 'vendedor/administrador elegido por el admin; opciones en "vendedores" de '
+            . 'analizar_pedido). Usala SOLO cuando el usuario confirmó cliente, listado y (si es '
+            . 'admin) el vendedor al que asignar. Devuelve quote_id para revisarlo en Presupuestos.';
     }
 
     public function parameters(): array
@@ -82,6 +87,10 @@ class CrearPresupuesto implements Tool
                     'type'        => 'string',
                     'description' => 'Observaciones opcionales para el presupuesto.',
                 ],
+                'seller_id'      => [
+                    'type'        => 'integer',
+                    'description' => 'Obligatorio si el usuario actual es admin: ID del vendedor/administrador elegido para asignar el presupuesto (opciones en "vendedores" de analizar_pedido).',
+                ],
             ],
             'required'   => ['customer_id', 'items'],
         ];
@@ -97,6 +106,7 @@ class CrearPresupuesto implements Tool
             'tax_rate'           => 'sometimes|nullable|numeric|min:0|max:100',
             'payment_method'     => 'sometimes|nullable|in:efectivo,transferencia,cheque,credito',
             'notes'              => 'sometimes|nullable|string|max:500',
+            'seller_id'          => 'sometimes|nullable|integer|exists:users,id',
         ];
     }
 
@@ -107,6 +117,33 @@ class CrearPresupuesto implements Tool
 
         if (! $client->active) {
             return ['ok' => false, 'error' => 'El cliente está inactivo. Elegí otro cliente activo.'];
+        }
+
+        // Asignación del vendedor: un vendedor autenticado crea a su nombre;
+        // un admin DEBE indicar seller_id (previamente preguntó al usuario).
+        $user = $context->user;
+        $sellerId = null;
+        if ($user->role === 'admin') {
+            if (empty($args['seller_id'])) {
+                return [
+                    'ok'         => false,
+                    'error'      => 'Falta seller_id: sos admin, preguntale al usuario a qué vendedor asignar '
+                        . 'el presupuesto (o si lo asigna a sí mismo) y volvé a llamar con seller_id.',
+                    'vendedores' => $this->sellers->options($user),
+                ];
+            }
+
+            /** @var User|null $seller */
+            $seller = User::find((int) $args['seller_id']);
+            if (! $seller || ! in_array($seller->role, ['admin', 'vendedor'], true)) {
+                return [
+                    'ok'         => false,
+                    'error'      => 'El seller_id indicado no corresponde a un vendedor o administrador válido.',
+                    'vendedores' => $this->sellers->options($user),
+                ];
+            }
+
+            $sellerId = (int) $seller->id;
         }
 
         $isDistribuidor = $client->isDistribuidor();
@@ -142,14 +179,15 @@ class CrearPresupuesto implements Tool
         // Transacción: presupuesto + ítems como unidad atómica (mismo camino
         // que el formulario manual a través de QuoteService).
         /** @var Quote $quote */
-        $quote = DB::transaction(function () use ($context, $client, $items, $taxRate, $paymentMethod, $notes) {
+        $quote = DB::transaction(function () use ($user, $client, $items, $taxRate, $paymentMethod, $notes, $sellerId) {
             return $this->quotes->createForAgent(
-                $context->user,
+                $user,
                 $client,
                 $items,
                 $taxRate,
                 $paymentMethod,
-                $notes
+                $notes,
+                $sellerId
             );
         });
 
@@ -157,6 +195,8 @@ class CrearPresupuesto implements Tool
             'ok'             => true,
             'quote_id'       => (int) $quote->id,
             'status'         => $quote->estado,
+            'seller_id'      => (int) $quote->seller_id,
+            'seller_name'    => $quote->seller?->name,
             'customer_id'    => (int) $client->id,
             'customer_name'  => (string) $client->name,
             'customer_type'  => (string) $client->type,

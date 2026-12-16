@@ -235,6 +235,14 @@ El flujo más usado: el vendedor pega el listado informal de un pedido en el cha
    camino que el formulario manual). Los precios y totales se calculan en el
    servidor (`PricingService`) en este paso y se devuelven recién en el resultado
    de `crear_presupuesto`.
+   - **Asignación de vendedor (admin):** si el usuario actual es `admin`,
+     `analizar_pedido` incluye `vendedores` (id, nombre, `role_label`, `actual`;
+     vendedores y administradores) y el agente pregunta en el paso 4 **a qué
+     vendedor asignar** el presupuesto (incluye al propio admin). `crear_presupuesto`
+     exige `seller_id` para admin: si falta, responde error `Falta seller_id…`
+     con las opciones. Un `vendedor` autenticado siempre crea a su nombre
+     (cualquier `seller_id` enviado se ignora). El `seller_id` debe tener rol
+     `admin` o `vendedor`.
    - `estado = pendiente`, `valid_until = hoy + 15 días`, `seller_id` = usuario
      autenticado, `tax_rate` default 0 (o el indicado, normalizado si viene fracción),
      `payment_method` default `efectivo`.

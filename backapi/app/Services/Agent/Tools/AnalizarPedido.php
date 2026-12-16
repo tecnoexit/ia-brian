@@ -2,6 +2,7 @@
 
 namespace App\Services\Agent\Tools;
 
+use App\Services\Agent\SellerDirectory;
 use App\Services\Agent\ToolContext;
 
 /**
@@ -27,6 +28,7 @@ class AnalizarPedido implements Tool
     public function __construct(
         private readonly BuscarProducto $buscarProducto,
         private readonly BuscarCliente $buscarCliente,
+        private readonly SellerDirectory $sellers,
     ) {
     }
 
@@ -46,7 +48,8 @@ class AnalizarPedido implements Tool
             . 'presupuesto desde un listado (no busques cada producto por separado). Si '
             . 'listo_para_crear=false, usá faltantes para preguntarle al vendedor. Cuando el '
             . 'vendedor confirme, volvé a llamar analizar_pedido y luego crear_presupuesto con los '
-            . 'IDs devueltos.';
+            . 'IDs devueltos. Si el usuario actual es admin, devuelve también `vendedores` (id, '
+            . 'nombre, rol) para preguntarle a qué vendedor asignar el presupuesto.';
     }
 
     public function parameters(): array
@@ -161,6 +164,14 @@ class AnalizarPedido implements Tool
             'faltantes'       => $faltantes,
         ];
 
+        // Un admin debe elegir a qué vendedor asignar el presupuesto.
+        $vendedores = $context->user->role === 'admin'
+            ? $this->sellers->options($context->user)
+            : null;
+        if ($vendedores !== null) {
+            $base['vendedores'] = $vendedores;
+        }
+
         // Si falta algo, devolvemos el análisis para que el modelo pregunte
         // al vendedor y no adivine.
         if ($faltantes !== []) {
@@ -198,9 +209,15 @@ class AnalizarPedido implements Tool
         ];
         $base['nota'] = 'Todo resuelto (listo_para_crear=true). Mostrá al vendedor el cliente y la lista '
             . 'de productos con cantidades (SIN precios ni stock) y preguntale: "¿Confirmás que arme el '
-            . 'presupuesto para <cliente> con estos productos y cantidades?". NO crees el presupuesto '
-            . 'todavía. Cuando el vendedor confirme, volvé a llamar analizar_pedido con los mismos datos '
-            . 'y luego llamá crear_presupuesto usando los customer_id y product_id actualizados.';
+            . 'presupuesto para <cliente> con estos productos y cantidades?". '
+            . ($vendedores !== null
+                ? 'Como el usuario actual es admin, preguntá TAMBIÉN a qué vendedor asignar el presupuesto, '
+                    . 'mostrando las opciones de "vendedores" (nombre y rol; si dice "a mí"/"yo mismo" usá '
+                    . 'la opción con actual=true). Al crear pasá seller_id. '
+                : '')
+            . 'NO crees el presupuesto todavía. Cuando el vendedor confirme, volvé a llamar analizar_pedido '
+            . 'con los mismos datos y luego llamá crear_presupuesto usando los customer_id y product_id '
+            . 'actualizados.';
 
         return $base;
     }

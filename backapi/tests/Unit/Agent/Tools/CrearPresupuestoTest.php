@@ -245,4 +245,69 @@ class CrearPresupuestoTest extends TestCase
         $this->assertSame(0, Quote::count());
         $this->assertSame(0, AgentActionLog::where('status', 'ok')->count());
     }
+
+    public function test_admin_debe_indicar_vendedor_y_se_asigna_el_presupuesto(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin', 'name' => 'Admin Test']);
+        $adminCtx = new ToolContext($admin);
+        $args = [
+            'customer_id' => $this->regularId,
+            'items'       => [['product_id' => $this->productId, 'quantity' => 1]],
+        ];
+
+        // Sin seller_id: falla pidiendo preguntar al admin y devuelve opciones.
+        $missing = $this->registry->execute('crear_presupuesto', json_encode($args), $adminCtx);
+        $this->assertFalse($missing['ok']);
+        $this->assertStringContainsString('seller_id', $missing['error']);
+        $this->assertStringContainsString('preguntale', $missing['error']);
+        $this->assertNotEmpty($missing['vendedores']);
+        $actual = collect($missing['vendedores'])->firstWhere('actual', true);
+        $this->assertNotNull($actual);
+        $this->assertSame($admin->id, $actual['id']);
+        $this->assertSame('admin', $actual['role']);
+        $this->assertSame(0, Quote::count());
+
+        // Con seller_id de un vendedor: el presupuesto queda asignado a ese vendedor.
+        $seller = User::factory()->create(['role' => 'vendedor', 'name' => 'Vendedor Dos']);
+        $ok = $this->registry->execute(
+            'crear_presupuesto',
+            json_encode($args + ['seller_id' => $seller->id]),
+            $adminCtx
+        );
+        $this->assertTrue($ok['ok']);
+        $this->assertSame($seller->id, $ok['seller_id']);
+        $this->assertSame('Vendedor Dos', $ok['seller_name']);
+
+        $quote = Quote::findOrFail($ok['quote_id']);
+        $this->assertSame($seller->id, $quote->seller_id);
+        $this->assertSame(1, Quote::count());
+
+        // Un seller_id con rol no habilitado (depósito) se rechaza.
+        $deposito = User::factory()->create(['role' => 'deposito']);
+        $bad = $this->registry->execute(
+            'crear_presupuesto',
+            json_encode($args + ['seller_id' => $deposito->id]),
+            $adminCtx
+        );
+        $this->assertFalse($bad['ok']);
+        $this->assertStringContainsString('no corresponde', $bad['error']);
+        $this->assertSame(1, Quote::count());
+    }
+
+    public function test_vendedor_autenticado_no_puede_asignar_a_otro_vendedor(): void
+    {
+        $otro = User::factory()->create(['role' => 'vendedor']);
+
+        $result = $this->registry->execute('crear_presupuesto', json_encode([
+            'customer_id' => $this->regularId,
+            'seller_id'   => $otro->id,
+            'items'       => [['product_id' => $this->productId, 'quantity' => 1]],
+        ]), $this->context);
+
+        $this->assertTrue($result['ok']);
+        $quote = Quote::findOrFail($result['quote_id']);
+        // El vendedor autenticado factura/presupuesta siempre a su propio nombre.
+        $this->assertSame($this->user->id, $quote->seller_id);
+        $this->assertSame($this->user->id, $result['seller_id']);
+    }
 }

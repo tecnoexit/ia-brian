@@ -181,4 +181,45 @@ class AnalizarPedidoTest extends TestCase
 
         $this->assertSame(0, Quote::count());
     }
+
+    public function test_admin_recibe_lista_de_vendedores_y_vendedor_no(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin', 'name' => 'Admin Uno']);
+        $seller = User::factory()->create(['role' => 'vendedor', 'name' => 'Vendedor Uno']);
+        $deposito = User::factory()->create(['role' => 'deposito', 'name' => 'Depo']);
+
+        $payload = json_encode([
+            'cliente' => 'Juan Pérez',
+            'items'   => [['descripcion' => 'bolsas de cemento', 'cantidad' => 1]],
+        ]);
+
+        $adminRes = $this->registry->execute('analizar_pedido', $payload, new ToolContext($admin));
+        $this->assertTrue($adminRes['listo_para_crear']);
+        $this->assertArrayHasKey('vendedores', $adminRes);
+
+        $ids = collect($adminRes['vendedores'])->pluck('id')->all();
+        $this->assertContains($admin->id, $ids);
+        $this->assertContains($seller->id, $ids);
+        $this->assertNotContains($deposito->id, $ids);
+
+        $actual = collect($adminRes['vendedores'])->firstWhere('actual', true);
+        $this->assertNotNull($actual);
+        $this->assertSame($admin->id, $actual['id']);
+        $this->assertSame('admin', $actual['role']);
+        $this->assertSame('Administrador', $actual['role_label']);
+
+        $sellerRow = collect($adminRes['vendedores'])->firstWhere('id', $seller->id);
+        $this->assertSame('Vendedor', $sellerRow['role_label']);
+        $this->assertFalse($sellerRow['actual']);
+
+        $this->assertStringContainsString('vendedor', mb_strtolower($adminRes['nota']));
+        $this->assertStringContainsString('seller_id', $adminRes['nota']);
+        $this->assertStringContainsString('actual=true', $adminRes['nota']);
+
+        // Un vendedor no recibe la lista de vendedores ni la instrucción de asignar.
+        $vendedorRes = $this->registry->execute('analizar_pedido', $payload, $this->context);
+        $this->assertTrue($vendedorRes['listo_para_crear']);
+        $this->assertArrayNotHasKey('vendedores', $vendedorRes);
+        $this->assertStringNotContainsString('seller_id', $vendedorRes['nota']);
+    }
 }

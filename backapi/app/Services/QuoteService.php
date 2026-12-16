@@ -139,7 +139,8 @@ class QuoteService
         array $items,
         float $taxRate = 0.0,
         string $paymentMethod = 'efectivo',
-        ?string $notes = null
+        ?string $notes = null,
+        ?int $sellerId = null
     ): Quote {
         $subtotal = 0;
         foreach ($items as $item) {
@@ -155,7 +156,7 @@ class QuoteService
             'client_phone'   => $client->phone,
             'client_email'   => $client->email,
             'client_type'    => $client->type ?: 'regular',
-            'seller_id'      => $user->id,
+            'seller_id'      => $sellerId ?: $user->id,
             'payment_method' => $paymentMethod,
             'subtotal'       => $subtotal,
             'tax_rate'       => $taxRate,

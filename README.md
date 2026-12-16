@@ -177,9 +177,12 @@ llamada (`analizar_pedido`), pregunta al vendedor por los ítems ambiguos o falt
 cantidades —sin precios ni stock en esta etapa— y pide confirmación; recién entonces
 crea el presupuesto (`crear_presupuesto`, vía `QuoteService`) con los precios y
 totales calculados por el servidor. El foco del agente es reconocer cantidad y
-productos, y preguntar al vendedor en vez de suponer. El presupuesto queda visible
-y editable en **Presupuestos** con una tarjeta en el chat; no es una factura ni toca
-stock. **Nunca** confirma ventas ni emite facturas por sí mismo: cada borrador de venta
+productos, y preguntar al vendedor en vez de suponer. Si el usuario que lo usa es
+**admin**, antes de crear el presupuesto el asistente también pregunta **a qué vendedor
+asignarlo** (muestra las opciones de vendedores/administradores) y el presupuesto queda
+asignado a ese vendedor; si es un vendedor, se crea a su nombre. El presupuesto queda
+visible y editable en **Presupuestos** con una tarjeta en el chat (muestra el vendedor
+asignado); no es una factura ni toca stock. **Nunca** confirma ventas ni emite facturas por sí mismo: cada borrador de venta
 se revisa en una tarjeta y se confirma con el botón explícito **"Confirmar venta"**,
 que reutiliza `InvoiceService` del formulario manual.
 

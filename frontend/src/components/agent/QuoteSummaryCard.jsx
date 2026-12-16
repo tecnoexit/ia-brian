@@ -85,6 +85,9 @@ export default function QuoteSummaryCard({ quoteId }) {
             <p className="text-xs text-slate-500">
               Cliente {quote.client_type || 'regular'} · {paymentLabel(quote.payment_method)}
             </p>
+            {quote.seller?.name && (
+              <p className="truncate text-xs text-slate-500">Vendedor: {quote.seller.name}</p>
+            )}
           </div>
           <div className="text-right">
             <p className="text-xs uppercase tracking-wide text-slate-400">Total</p>
